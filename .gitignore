@@ -1,0 +1,15 @@
+# Compiled binaries and debug symbols
+*.exe
+*.pdb
+*.dll
+*.user
+
+# Build & IDE folders
+bin/
+obj/
+.vs/
+*.suo
+
+# OS / Temp
+Thumbs.db
+.DS_Store
