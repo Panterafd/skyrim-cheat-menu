@@ -697,6 +697,11 @@ namespace SkyrimCheatMenu
             _chkFreezeShout.Location = new Point(380, 9);
             shoutCard.Controls.Add(_chkFreezeShout);
 
+            Button btnUnlockShoutsTop = CreateActionButton("Открыть все крики", 482, 5, 150, 28);
+            btnUnlockShoutsTop.ForeColor = ColGold;
+            btnUnlockShoutsTop.Click += delegate { RunHookUnlockAllShouts(); };
+            shoutCard.Controls.Add(btnUnlockShoutsTop);
+
             AddSectionHeader(page, "Физика движения и скорость времени", 14, 396);
 
             int py = 422;
@@ -906,7 +911,7 @@ namespace SkyrimCheatMenu
             page.Controls.Add(infoBanner);
 
             Label lblInfo = new Label();
-            lblInfo.Text = "Предметы добавляются напрямую через движок (без консоли). Во время выдачи игра должна быть не на паузе.";
+            lblInfo.Text = "Предметы добавляются напрямую через движок (без консоли). Работает при загруженном сохранении.";
             lblInfo.ForeColor = ColGold;
             lblInfo.Font = new Font("Segoe UI", 8.5f, FontStyle.Regular);
             lblInfo.Bounds = new Rectangle(10, 7, 622, 18);
@@ -1208,6 +1213,56 @@ namespace SkyrimCheatMenu
                 catch (Exception ex)
                 {
                     AppendLog("Ошибка смены имени: " + ex.Message, ColDanger);
+                }
+                finally
+                {
+                    _hookBusy = false;
+                }
+            });
+        }
+
+        private void RunHookUnlockAllSpells()
+        {
+            if (_hookBusy || !EnsureAttached()) return;
+            _hookBusy = true;
+            AppendLog("Добавление всех заклинаний (магии и талантов)...", ColGold);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    int added, total;
+                    string msg;
+                    bool ok = _hook.UnlockAllSpells(_mem, out added, out total, out msg);
+                    AppendLog(msg, ok ? ColGreen : ColAmber);
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("Ошибка открытия магии: " + ex.Message, ColDanger);
+                }
+                finally
+                {
+                    _hookBusy = false;
+                }
+            });
+        }
+
+        private void RunHookUnlockAllShouts()
+        {
+            if (_hookBusy || !EnsureAttached()) return;
+            _hookBusy = true;
+            AppendLog("Открытие всех криков и слов силы...", ColGold);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    int shoutsAdded, wordsUnlocked;
+                    string msg;
+                    bool ok = _hook.UnlockAllShoutsAndWords(_mem, out shoutsAdded, out wordsUnlocked, out msg);
+                    AppendLog(msg, ok ? ColGreen : ColAmber);
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("Ошибка открытия криков: " + ex.Message, ColDanger);
                 }
                 finally
                 {
@@ -1617,12 +1672,12 @@ namespace SkyrimCheatMenu
             rightCard.Controls.Add(lblAll);
 
             Label lblAllDesc = new Label();
-            lblAllDesc.Text = "Записывает 100 во все 18 навыков напрямую в таблицу базовых значений персонажа без единой консольной команды.";
+            lblAllDesc.Text = "Прокачка навыков, перков, заклинаний и криков напрямую через движок (без консоли):";
             lblAllDesc.ForeColor = ColMuted;
-            lblAllDesc.Bounds = new Rectangle(14, 170, 256, 62);
+            lblAllDesc.Bounds = new Rectangle(14, 170, 256, 44);
             rightCard.Controls.Add(lblAllDesc);
 
-            Button btnAll100 = CreateGoldButton("Все 18 навыков на 100", 14, 240, 256, 38);
+            Button btnAll100 = CreateGoldButton("Все 18 навыков на 100", 14, 224, 256, 34);
             btnAll100.Click += delegate
             {
                 if (!EnsureAttached()) return;
@@ -1639,14 +1694,22 @@ namespace SkyrimCheatMenu
             };
             rightCard.Controls.Add(btnAll100);
 
-            Button btnUnlockPerks = CreateGoldButton("Открыть ВСЕ перки", 14, 290, 256, 38);
+            Button btnUnlockPerks = CreateGoldButton("Открыть ВСЕ перки", 14, 264, 256, 34);
             btnUnlockPerks.Click += delegate { RunHookUnlockAllPerks(); };
             rightCard.Controls.Add(btnUnlockPerks);
 
+            Button btnUnlockSpells = CreateGoldButton("Открыть ВСЮ магию (заклинания)", 14, 304, 256, 34);
+            btnUnlockSpells.Click += delegate { RunHookUnlockAllSpells(); };
+            rightCard.Controls.Add(btnUnlockSpells);
+
+            Button btnUnlockShouts = CreateGoldButton("Открыть ВСЕ крики (и все 3 слова)", 14, 344, 256, 34);
+            btnUnlockShouts.Click += delegate { RunHookUnlockAllShouts(); };
+            rightCard.Controls.Add(btnUnlockShouts);
+
             Label lblPerksDesc = new Label();
-            lblPerksDesc.Text = "Открывает все игровые перки всех веток (и все их ранги) без консоли. Во время нажатия игра должна быть не на паузе.";
+            lblPerksDesc.Text = "Открывает все игровые перки, все заклинания и все крики со всеми 3 словами силы при загруженном сохранении.";
             lblPerksDesc.ForeColor = ColMuted;
-            lblPerksDesc.Bounds = new Rectangle(14, 336, 256, 62);
+            lblPerksDesc.Bounds = new Rectangle(14, 386, 256, 72);
             rightCard.Controls.Add(lblPerksDesc);
 
             RefreshSkillsList();
@@ -2171,7 +2234,7 @@ namespace SkyrimCheatMenu
             uiCard.Controls.Add(_lblOpacityVal);
 
             Label lblAdminNote = new Label();
-            lblAdminNote.Text = "Если меню не подключается (Error 5), запустите SkyrimTrainer.exe от имени администратора.";
+            lblAdminNote.Text = "Если меню не подключается (Error 5), запустите SkyrimTrainer_v7.exe от имени администратора.";
             lblAdminNote.ForeColor = ColMuted;
             lblAdminNote.Font = new Font("Segoe UI", 8.5f, FontStyle.Regular);
             lblAdminNote.Bounds = new Rectangle(12, 92, 620, 22);

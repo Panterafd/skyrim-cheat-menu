@@ -14,7 +14,7 @@ try {
         /platform:x64 `
         /optimize+ `
         /codepage:65001 `
-        /out:SkyrimTrainer_v5.exe `
+        /out:SkyrimTrainer_v7.exe `
         /r:System.dll `
         /r:System.Drawing.dll `
         /r:System.Windows.Forms.dll `
@@ -30,7 +30,7 @@ try {
         exit $LASTEXITCODE
     }
 
-    Write-Host "Build succeeded: $(Join-Path $PSScriptRoot 'SkyrimTrainer_v5.exe')"
+    Write-Host "Build succeeded: $(Join-Path $PSScriptRoot 'SkyrimTrainer_v7.exe')"
 }
 finally {
     Pop-Location

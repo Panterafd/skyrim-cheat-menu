@@ -35,15 +35,23 @@ namespace SkyrimCheatMenu
         public const int RVA_TimeMult2 = 0x20CCACC;
         public const int RVA_ThePlayer = 0x3230778;
         public const int RVA_DataHandlerPtr = 0x219DED8;
+        public const int RVA_AlwaysActive = 0x20B58C0;
 
         // Struct offsets inside ProcessLists / UI / PlayerCharacter
         public const int OFF_ProcessLists_RunDetection = 0x01;
         public const int OFF_ProcessLists_RunProcessing = 0x1E4;
         public const int OFF_UI_ShowMenus = 0x1C0;
 
+        public const int OFF_DataHandler_SpellsData = 0x220;
+        public const int OFF_DataHandler_SpellsSize = 0x230;
         public const int OFF_DataHandler_PerksData = 0x8B0;
         public const int OFF_DataHandler_PerksSize = 0x8C0;
+        public const int OFF_DataHandler_WordsData = 0xB20;
+        public const int OFF_DataHandler_WordsSize = 0xB30;
+        public const int OFF_DataHandler_ShoutsData = 0xB38;
+        public const int OFF_DataHandler_ShoutsSize = 0xB48;
         public const byte FORMTYPE_PERK = 0x5C;
+        public const int OFF_Perk_FullNameStr = 0x28;
         public const int OFF_Perk_Playable = 0x53;
         public const int OFF_Perk_Hidden = 0x54;
 
@@ -1056,13 +1064,60 @@ namespace SkyrimCheatMenu
                 if (header[OFF_Perk_Playable] != 1) continue;
                 if (header[OFF_Perk_Hidden] != 0) continue;
 
-                long nameAddr = BitConverter.ToInt64(header, OFF_TESForm_FullName);
+                long nameAddr = BitConverter.ToInt64(header, OFF_Perk_FullNameStr);
                 if (nameAddr == 0) continue;
 
                 string name = ReadCString(new IntPtr(nameAddr), 128);
                 if (name.Length == 0) continue;
 
                 perkPtrs.Add(p);
+            }
+
+            return true;
+        }
+
+        public bool CollectDataHandlerFormPointers(int dataOffset, int sizeOffset, out List<IntPtr> ptrs, out string error)
+        {
+            ptrs = new List<IntPtr>();
+            error = "";
+
+            IntPtr dhPtr;
+            if (!ReadIntPtr(Rva(RVA_DataHandlerPtr), out dhPtr) || dhPtr == IntPtr.Zero)
+            {
+                error = "TESDataHandler не инициализирован (загрузите сохранение).";
+                return false;
+            }
+
+            IntPtr dataPtr;
+            uint count;
+            if (!ReadIntPtr(new IntPtr(dhPtr.ToInt64() + dataOffset), out dataPtr) ||
+                dataPtr == IntPtr.Zero ||
+                !ReadUInt32(new IntPtr(dhPtr.ToInt64() + sizeOffset), out count))
+            {
+                error = "Не удалось прочитать список объектов из TESDataHandler.";
+                return false;
+            }
+
+            if (count == 0 || count > 50000)
+            {
+                error = "Некорректный размер списка объектов: " + count.ToString();
+                return false;
+            }
+
+            byte[] ptrBuf = new byte[count * 8];
+            if (!ReadBytes(dataPtr, ptrBuf))
+            {
+                error = "Не удалось прочитать массив указателей из памяти игры.";
+                return false;
+            }
+
+            for (uint i = 0; i < count; i++)
+            {
+                long rawPtr = BitConverter.ToInt64(ptrBuf, (int)(i * 8));
+                if (rawPtr != 0)
+                {
+                    ptrs.Add(new IntPtr(rawPtr));
+                }
             }
 
             return true;

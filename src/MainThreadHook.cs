@@ -14,7 +14,11 @@ namespace SkyrimCheatMenu
         public const int RVA_HasPerk = 0x69F920;
         public const int RVA_AddPerk = 0x75BB70;
         public const int RVA_SetFullName = 0x36DD20;
-        public const int RVA_PlayerUpdate = 0x745200;
+        public const int RVA_AddSpell = 0x6D3D60;
+        public const int RVA_AddShout = 0x7583E0;
+        public const int RVA_UnlockWord = 0x758450;
+        public const int RVA_SetWordKnown = 0x1E6150;
+        public const int RVA_MainUpdate = 0x658870;
 
         private const int OFF_Data_ReqType = 0x00;
         private const int OFF_Data_Status = 0x04;
@@ -29,15 +33,22 @@ namespace SkyrimCheatMenu
         private const int OFF_Data_FnHasPerk = 0x40;
         private const int OFF_Data_FnAddPerk = 0x48;
         private const int OFF_Data_FnSetFullName = 0x50;
+        private const int OFF_Data_ThePlayerPtr = 0x58;
+        private const int OFF_Data_FnAddSpell = 0x60;
+        private const int OFF_Data_FnAddShout = 0x68;
+        private const int OFF_Data_FnUnlockWord = 0x70;
+        private const int OFF_Data_FnSetWordKnown = 0x78;
         private const int CODE_OFFSET = 0x80;
         private const int PERK_BUFFER_OFFSET = 0x400;
         private const int NAME_BUFFER_OFFSET = 0x400;
         private const int MAX_PERKS_PER_BATCH = 384;
 
+        // Exact 19-byte non-RIP-relative prologue of Main::Update (RVA 0x658870)
         private static readonly byte[] OriginalPrologue = new byte[]
         {
-            0x48, 0x8B, 0xC4, 0x55, 0x56, 0x57, 0x41, 0x54,
-            0x41, 0x55, 0x41, 0x56, 0x41, 0x57
+            0x48, 0x8B, 0xC4, 0x55, 0x41, 0x54, 0x41, 0x55,
+            0x41, 0x56, 0x41, 0x57, 0x48, 0x81, 0xEC, 0x30,
+            0x01, 0x00, 0x00
         };
 
         private const uint MEM_COMMIT = 0x1000;
@@ -163,10 +174,15 @@ namespace SkyrimCheatMenu
             cb.WriteUInt64At(OFF_Data_FnLookup, gameBase + (ulong)RVA_LookupById);
             cb.WriteUInt64At(OFF_Data_FnAddObj, gameBase + (ulong)RVA_AddObjectToContainer);
             cb.WriteUInt64At(OFF_Data_FnSetLvl, gameBase + (ulong)RVA_PlayerSkills_SetLevel);
-            cb.WriteUInt64At(OFF_Data_ReturnAddr, gameBase + (ulong)(RVA_PlayerUpdate + OriginalPrologue.Length));
+            cb.WriteUInt64At(OFF_Data_ReturnAddr, gameBase + (ulong)(RVA_MainUpdate + OriginalPrologue.Length));
             cb.WriteUInt64At(OFF_Data_FnHasPerk, gameBase + (ulong)RVA_HasPerk);
             cb.WriteUInt64At(OFF_Data_FnAddPerk, gameBase + (ulong)RVA_AddPerk);
             cb.WriteUInt64At(OFF_Data_FnSetFullName, gameBase + (ulong)RVA_SetFullName);
+            cb.WriteUInt64At(OFF_Data_ThePlayerPtr, gameBase + (ulong)SkyrimMemory.RVA_ThePlayer);
+            cb.WriteUInt64At(OFF_Data_FnAddSpell, gameBase + (ulong)RVA_AddSpell);
+            cb.WriteUInt64At(OFF_Data_FnAddShout, gameBase + (ulong)RVA_AddShout);
+            cb.WriteUInt64At(OFF_Data_FnUnlockWord, gameBase + (ulong)RVA_UnlockWord);
+            cb.WriteUInt64At(OFF_Data_FnSetWordKnown, gameBase + (ulong)RVA_SetWordKnown);
 
             // Fast check: cmp dword ptr [rip + disp_to_0x00], 0
             cb.Emit(0x83, 0x3D);
@@ -196,12 +212,24 @@ namespace SkyrimCheatMenu
             cb.Emit(0x0F, 0x29, 0x54, 0x24, 0x50); // movaps [rsp+0x50], xmm2
             cb.Emit(0x0F, 0x29, 0x5C, 0x24, 0x60); // movaps [rsp+0x60], xmm3
 
-            cb.Emit(0x48, 0x89, 0xCB);             // mov rbx, rcx (PlayerCharacter*)
             cb.Emit(0x48, 0x8D, 0x2D);             // lea rbp, [rip + disp_to_0x00]
             cb.EmitRipRel32ToFixed(OFF_Data_ReqType, 0);
 
-            cb.Emit(0x8B, 0x45, OFF_Data_ReqType); // mov eax, [rbp+0x00]
+            cb.Emit(0x8B, 0x55, OFF_Data_ReqType); // mov edx, [rbp+0x00]
             cb.Emit(0xC7, 0x45, OFF_Data_ReqType, 0x00, 0x00, 0x00, 0x00); // mov dword [rbp+0], 0
+
+            cb.Emit(0x48, 0x8B, 0x45, OFF_Data_ThePlayerPtr); // mov rax, [rbp+0x58] (&g_thePlayer)
+            cb.Emit(0x48, 0x8B, 0x18); // mov rbx, [rax] (PlayerCharacter*)
+            cb.Emit(0x48, 0x85, 0xDB); // test rbx, rbx
+            cb.Emit(0x0F, 0x85);       // jnz player_ok
+            cb.EmitRel32Branch("player_ok");
+
+            cb.Emit(0xC7, 0x45, OFF_Data_Status, 0x03, 0x00, 0x00, 0x00); // status = 3 (no player)
+            cb.Emit(0xE9);
+            cb.EmitRel32Branch("done_req");
+
+            cb.MarkLabel("player_ok");
+            cb.Emit(0x89, 0xD0); // mov eax, edx (reqType)
 
             // if (eax == 1) -> AddItem
             cb.Emit(0x83, 0xF8, 0x01); // cmp eax, 1
@@ -331,8 +359,8 @@ namespace SkyrimCheatMenu
             // if (eax == 5) -> SetFullName + AddChange(0x20)
             cb.MarkLabel("check_set_name");
             cb.Emit(0x83, 0xF8, 0x05); // cmp eax, 5
-            cb.Emit(0x0F, 0x85);       // jne done_req
-            cb.EmitRel32Branch("done_req");
+            cb.Emit(0x0F, 0x85);       // jne check_add_spells
+            cb.EmitRel32Branch("check_add_spells");
 
             cb.Emit(0x48, 0x8B, 0x73, 0x40); // mov rsi, [rbx+0x40] (TESNPC*)
             cb.Emit(0x48, 0x85, 0xF6);       // test rsi, rsi
@@ -352,6 +380,126 @@ namespace SkyrimCheatMenu
             cb.Emit(0x48, 0x8B, 0x06);                         // mov rax, [rsi]
             cb.Emit(0xFF, 0x50, 0x50);                         // call qword [rax+0x50] (TESForm::AddChange)
             cb.Emit(0xC7, 0x45, OFF_Data_Status, 0x01, 0x00, 0x00, 0x00); // status = 1 (OK)
+            cb.Emit(0xE9);
+            cb.EmitRel32Branch("done_req");
+
+            // if (eax == 6) -> AddSpellsBatch
+            cb.MarkLabel("check_add_spells");
+            cb.Emit(0x83, 0xF8, 0x06); // cmp eax, 6
+            cb.Emit(0x0F, 0x85);       // jne check_add_shouts
+            cb.EmitRel32Branch("check_add_shouts");
+
+            cb.Emit(0x8B, 0x7D, OFF_Data_Arg2); // mov edi, [rbp+0x0C]
+            cb.Emit(0xC7, 0x45, OFF_Data_AddedCount, 0x00, 0x00, 0x00, 0x00);
+            cb.Emit(0x85, 0xFF);
+            cb.Emit(0x0F, 0x8E);
+            cb.EmitRel32Branch("spells_done");
+            cb.Emit(0x48, 0x8D, 0xB5, 0x00, 0x04, 0x00, 0x00); // lea rsi, [rbp+0x400]
+
+            cb.MarkLabel("spell_loop");
+            cb.Emit(0x48, 0x8B, 0x0E); // mov rcx, [rsi]
+            cb.Emit(0x48, 0x85, 0xC9); // test rcx, rcx
+            cb.Emit(0x0F, 0x84);
+            cb.EmitRel32Branch("spell_next");
+            cb.Emit(0x48, 0x89, 0x4C, 0x24, 0x28); // mov [rsp+0x28], rcx
+            cb.Emit(0x48, 0x8B, 0x01);             // mov rax, [rcx]
+            cb.Emit(0xFF, 0x90, 0x98, 0x02, 0x00, 0x00); // call [rax+0x298] (GetSpellType)
+            cb.Emit(0xA9, 0xFC, 0xFF, 0xFF, 0xFF); // test eax, 0xFFFFFFFC
+            cb.Emit(0x0F, 0x85);
+            cb.EmitRel32Branch("spell_next");
+            cb.Emit(0x83, 0xF8, 0x01); // cmp eax, 1 (Disease)
+            cb.Emit(0x0F, 0x84);
+            cb.EmitRel32Branch("spell_next");
+
+            cb.Emit(0x48, 0x89, 0xD9);             // mov rcx, rbx
+            cb.Emit(0x48, 0x8B, 0x54, 0x24, 0x28); // mov rdx, [rsp+0x28]
+            cb.Emit(0xFF, 0x55, OFF_Data_FnAddSpell); // call PlayerCharacter::AddSpell
+            cb.Emit(0x84, 0xC0);       // test al, al
+            cb.Emit(0x0F, 0x84);
+            cb.EmitRel32Branch("spell_next");
+            cb.Emit(0xFF, 0x45, OFF_Data_AddedCount);
+
+            cb.MarkLabel("spell_next");
+            cb.Emit(0x48, 0x83, 0xC6, 0x08);
+            cb.Emit(0xFF, 0xCF);
+            cb.Emit(0x0F, 0x85);
+            cb.EmitRel32Branch("spell_loop");
+
+            cb.MarkLabel("spells_done");
+            cb.Emit(0xC7, 0x45, OFF_Data_Status, 0x01, 0x00, 0x00, 0x00);
+            cb.Emit(0xE9);
+            cb.EmitRel32Branch("done_req");
+
+            // if (eax == 7) -> AddShoutsBatch
+            cb.MarkLabel("check_add_shouts");
+            cb.Emit(0x83, 0xF8, 0x07); // cmp eax, 7
+            cb.Emit(0x0F, 0x85);       // jne check_unlock_words
+            cb.EmitRel32Branch("check_unlock_words");
+
+            cb.Emit(0x8B, 0x7D, OFF_Data_Arg2);
+            cb.Emit(0xC7, 0x45, OFF_Data_AddedCount, 0x00, 0x00, 0x00, 0x00);
+            cb.Emit(0x85, 0xFF);
+            cb.Emit(0x0F, 0x8E);
+            cb.EmitRel32Branch("shouts_done");
+            cb.Emit(0x48, 0x8D, 0xB5, 0x00, 0x04, 0x00, 0x00);
+
+            cb.MarkLabel("shout_loop");
+            cb.Emit(0x48, 0x8B, 0x16); // mov rdx, [rsi]
+            cb.Emit(0x48, 0x85, 0xD2);
+            cb.Emit(0x0F, 0x84);
+            cb.EmitRel32Branch("shout_next");
+            cb.Emit(0x48, 0x89, 0xD9); // mov rcx, rbx
+            cb.Emit(0xFF, 0x55, OFF_Data_FnAddShout);
+            cb.Emit(0x84, 0xC0);
+            cb.Emit(0x0F, 0x84);
+            cb.EmitRel32Branch("shout_next");
+            cb.Emit(0xFF, 0x45, OFF_Data_AddedCount);
+
+            cb.MarkLabel("shout_next");
+            cb.Emit(0x48, 0x83, 0xC6, 0x08);
+            cb.Emit(0xFF, 0xCF);
+            cb.Emit(0x0F, 0x85);
+            cb.EmitRel32Branch("shout_loop");
+
+            cb.MarkLabel("shouts_done");
+            cb.Emit(0xC7, 0x45, OFF_Data_Status, 0x01, 0x00, 0x00, 0x00);
+            cb.Emit(0xE9);
+            cb.EmitRel32Branch("done_req");
+
+            // if (eax == 8) -> UnlockWordsBatch
+            cb.MarkLabel("check_unlock_words");
+            cb.Emit(0x83, 0xF8, 0x08); // cmp eax, 8
+            cb.Emit(0x0F, 0x85);       // jne done_req
+            cb.EmitRel32Branch("done_req");
+
+            cb.Emit(0x8B, 0x7D, OFF_Data_Arg2);
+            cb.Emit(0xC7, 0x45, OFF_Data_AddedCount, 0x00, 0x00, 0x00, 0x00);
+            cb.Emit(0x85, 0xFF);
+            cb.Emit(0x0F, 0x8E);
+            cb.EmitRel32Branch("words_done");
+            cb.Emit(0x48, 0x8D, 0xB5, 0x00, 0x04, 0x00, 0x00);
+
+            cb.MarkLabel("word_loop");
+            cb.Emit(0x48, 0x8B, 0x0E); // mov rcx, [rsi] (TESWordOfPower*)
+            cb.Emit(0x48, 0x85, 0xC9);
+            cb.Emit(0x0F, 0x84);
+            cb.EmitRel32Branch("word_next");
+            cb.Emit(0x48, 0x89, 0x4C, 0x24, 0x28); // mov [rsp+0x28], rcx
+            cb.Emit(0xB2, 0x01);       // mov dl, 1
+            cb.Emit(0xFF, 0x55, OFF_Data_FnSetWordKnown);
+            cb.Emit(0x48, 0x89, 0xD9);             // mov rcx, rbx
+            cb.Emit(0x48, 0x8B, 0x54, 0x24, 0x28); // mov rdx, [rsp+0x28]
+            cb.Emit(0xFF, 0x55, OFF_Data_FnUnlockWord);
+            cb.Emit(0xFF, 0x45, OFF_Data_AddedCount);
+
+            cb.MarkLabel("word_next");
+            cb.Emit(0x48, 0x83, 0xC6, 0x08);
+            cb.Emit(0xFF, 0xCF);
+            cb.Emit(0x0F, 0x85);
+            cb.EmitRel32Branch("word_loop");
+
+            cb.MarkLabel("words_done");
+            cb.Emit(0xC7, 0x45, OFF_Data_Status, 0x01, 0x00, 0x00, 0x00);
 
             cb.MarkLabel("done_req");
             cb.Emit(0x0F, 0x28, 0x5C, 0x24, 0x60); // movaps xmm3, [rsp+0x60]
@@ -399,7 +547,18 @@ namespace SkyrimCheatMenu
             {
                 throw new InvalidOperationException("Stub SetFullName mismatch.");
             }
-            if (BitConverter.ToUInt64(stub, OFF_Data_ReturnAddr) != fakeBase + (ulong)(RVA_PlayerUpdate + OriginalPrologue.Length))
+            if (BitConverter.ToUInt64(stub, OFF_Data_ThePlayerPtr) != fakeBase + (ulong)SkyrimMemory.RVA_ThePlayer)
+            {
+                throw new InvalidOperationException("Stub ThePlayer mismatch.");
+            }
+            if (BitConverter.ToUInt64(stub, OFF_Data_FnAddSpell) != fakeBase + (ulong)RVA_AddSpell ||
+                BitConverter.ToUInt64(stub, OFF_Data_FnAddShout) != fakeBase + (ulong)RVA_AddShout ||
+                BitConverter.ToUInt64(stub, OFF_Data_FnUnlockWord) != fakeBase + (ulong)RVA_UnlockWord ||
+                BitConverter.ToUInt64(stub, OFF_Data_FnSetWordKnown) != fakeBase + (ulong)RVA_SetWordKnown)
+            {
+                throw new InvalidOperationException("Stub Spell/Shout pointer mismatch.");
+            }
+            if (BitConverter.ToUInt64(stub, OFF_Data_ReturnAddr) != fakeBase + (ulong)(RVA_MainUpdate + OriginalPrologue.Length))
             {
                 throw new InvalidOperationException("Stub return address mismatch.");
             }
@@ -418,11 +577,11 @@ namespace SkyrimCheatMenu
                 return true;
             }
 
-            IntPtr targetAddr = mem.Rva(RVA_PlayerUpdate);
+            IntPtr targetAddr = mem.Rva(RVA_MainUpdate);
             byte[] cur = new byte[OriginalPrologue.Length];
             if (!mem.ReadBytes(targetAddr, cur))
             {
-                error = "Не удалось прочитать память PlayerCharacter::Update.";
+                error = "Не удалось прочитать память Main::Update.";
                 return false;
             }
 
@@ -430,7 +589,7 @@ namespace SkyrimCheatMenu
             {
                 if (cur[i] != OriginalPrologue[i])
                 {
-                    error = "Пролог PlayerCharacter::Update не совпадает (возможно, установлен SKSE-мод с хуком или другая версия игры).";
+                    error = "Пролог Main::Update не совпадает (возможно, установлен SKSE-мод с хуком или другая версия игры).";
                     return false;
                 }
             }
@@ -451,7 +610,7 @@ namespace SkyrimCheatMenu
                 return false;
             }
 
-            byte[] jmpPatch = new byte[14];
+            byte[] jmpPatch = new byte[OriginalPrologue.Length];
             jmpPatch[0] = 0xFF;
             jmpPatch[1] = 0x25;
             jmpPatch[2] = 0x00;
@@ -460,9 +619,13 @@ namespace SkyrimCheatMenu
             jmpPatch[5] = 0x00;
             ulong codeStart = (ulong)page.ToInt64() + (ulong)CODE_OFFSET;
             Buffer.BlockCopy(BitConverter.GetBytes(codeStart), 0, jmpPatch, 6, 8);
+            for (int i = 14; i < jmpPatch.Length; i++)
+            {
+                jmpPatch[i] = 0x90;
+            }
 
             uint oldProt;
-            if (!VirtualProtectEx(mem.ProcessHandle, targetAddr, (UIntPtr)14, PAGE_EXECUTE_READWRITE, out oldProt))
+            if (!VirtualProtectEx(mem.ProcessHandle, targetAddr, (UIntPtr)OriginalPrologue.Length, PAGE_EXECUTE_READWRITE, out oldProt))
             {
                 VirtualFreeEx(mem.ProcessHandle, page, UIntPtr.Zero, MEM_RELEASE);
                 error = "VirtualProtectEx не удался.";
@@ -471,13 +634,13 @@ namespace SkyrimCheatMenu
 
             bool ok = mem.WriteBytes(targetAddr, jmpPatch);
             uint dummy;
-            VirtualProtectEx(mem.ProcessHandle, targetAddr, (UIntPtr)14, oldProt, out dummy);
-            FlushInstructionCache(mem.ProcessHandle, targetAddr, (UIntPtr)14);
+            VirtualProtectEx(mem.ProcessHandle, targetAddr, (UIntPtr)OriginalPrologue.Length, oldProt, out dummy);
+            FlushInstructionCache(mem.ProcessHandle, targetAddr, (UIntPtr)OriginalPrologue.Length);
 
             if (!ok)
             {
                 VirtualFreeEx(mem.ProcessHandle, page, UIntPtr.Zero, MEM_RELEASE);
-                error = "Не удалось установить переход в PlayerCharacter::Update.";
+                error = "Не удалось установить переход в Main::Update.";
                 return false;
             }
 
@@ -498,14 +661,14 @@ namespace SkyrimCheatMenu
 
             if (mem != null && mem.IsAttached && mem.ProcessId == _attachedPid)
             {
-                IntPtr targetAddr = mem.Rva(RVA_PlayerUpdate);
+                IntPtr targetAddr = mem.Rva(RVA_MainUpdate);
                 uint oldProt;
-                if (VirtualProtectEx(mem.ProcessHandle, targetAddr, (UIntPtr)14, PAGE_EXECUTE_READWRITE, out oldProt))
+                if (VirtualProtectEx(mem.ProcessHandle, targetAddr, (UIntPtr)OriginalPrologue.Length, PAGE_EXECUTE_READWRITE, out oldProt))
                 {
                     mem.WriteBytes(targetAddr, OriginalPrologue);
                     uint dummy;
-                    VirtualProtectEx(mem.ProcessHandle, targetAddr, (UIntPtr)14, oldProt, out dummy);
-                    FlushInstructionCache(mem.ProcessHandle, targetAddr, (UIntPtr)14);
+                    VirtualProtectEx(mem.ProcessHandle, targetAddr, (UIntPtr)OriginalPrologue.Length, oldProt, out dummy);
+                    FlushInstructionCache(mem.ProcessHandle, targetAddr, (UIntPtr)OriginalPrologue.Length);
                 }
                 Thread.Sleep(60);
                 VirtualFreeEx(mem.ProcessHandle, _hookPage, UIntPtr.Zero, MEM_RELEASE);
@@ -524,30 +687,49 @@ namespace SkyrimCheatMenu
                 return false;
             }
 
-            IntPtr pReq = new IntPtr(_hookPage.ToInt64() + OFF_Data_ReqType);
-            IntPtr pStatus = new IntPtr(_hookPage.ToInt64() + OFF_Data_Status);
-            IntPtr pArg1 = new IntPtr(_hookPage.ToInt64() + OFF_Data_Arg1);
-            IntPtr pArg2 = new IntPtr(_hookPage.ToInt64() + OFF_Data_Arg2);
-
-            mem.WriteInt32(pStatus, 0);
-            mem.WriteInt32(pArg1, unchecked((int)arg1));
-            mem.WriteInt32(pArg2, arg2);
-            mem.WriteInt32(pReq, reqType);
-
-            for (int i = 0; i < 150; i++)
+            IntPtr pAlwaysActive = mem.Rva(SkyrimMemory.RVA_AlwaysActive);
+            byte prevAlwaysActive;
+            bool readActive = mem.ReadByte(pAlwaysActive, out prevAlwaysActive);
+            bool forcedActive = readActive && (prevAlwaysActive == 0);
+            if (forcedActive)
             {
-                Thread.Sleep(10);
-                int st;
-                if (mem.ReadInt32(pStatus, out st) && st != 0)
-                {
-                    status = st;
-                    return true;
-                }
+                mem.WriteByte(pAlwaysActive, 1);
             }
 
-            mem.WriteInt32(pReq, 0);
-            error = "Таймаут: снимите игру с паузы (закройте меню Esc/Tab) и повторите.";
-            return false;
+            try
+            {
+                IntPtr pReq = new IntPtr(_hookPage.ToInt64() + OFF_Data_ReqType);
+                IntPtr pStatus = new IntPtr(_hookPage.ToInt64() + OFF_Data_Status);
+                IntPtr pArg1 = new IntPtr(_hookPage.ToInt64() + OFF_Data_Arg1);
+                IntPtr pArg2 = new IntPtr(_hookPage.ToInt64() + OFF_Data_Arg2);
+
+                mem.WriteInt32(pStatus, 0);
+                mem.WriteInt32(pArg1, unchecked((int)arg1));
+                mem.WriteInt32(pArg2, arg2);
+                mem.WriteInt32(pReq, reqType);
+
+                for (int i = 0; i < 150; i++)
+                {
+                    Thread.Sleep(10);
+                    int st;
+                    if (mem.ReadInt32(pStatus, out st) && st != 0)
+                    {
+                        status = st;
+                        return true;
+                    }
+                }
+
+                mem.WriteInt32(pReq, 0);
+                error = "Таймаут: загрузите сохранение в игре и повторите.";
+                return false;
+            }
+            finally
+            {
+                if (forcedActive)
+                {
+                    mem.WriteByte(pAlwaysActive, 0);
+                }
+            }
         }
 
         public bool AddItem(SkyrimMemory mem, uint formId, int count, out string message)
@@ -754,6 +936,119 @@ namespace SkyrimCheatMenu
 
             message = "Неизвестный статус смены имени: " + status.ToString();
             return false;
+        }
+
+        private bool RunPointerBatches(SkyrimMemory mem, int reqType, List<IntPtr> ptrs, out int totalCount, out string error)
+        {
+            totalCount = 0;
+            error = "";
+            if (!EnsureInstalled(mem, out error))
+            {
+                return false;
+            }
+
+            int offset = 0;
+            while (offset < ptrs.Count)
+            {
+                int batchCount = Math.Min(MAX_PERKS_PER_BATCH, ptrs.Count - offset);
+                byte[] ptrBytes = new byte[batchCount * 8];
+                for (int i = 0; i < batchCount; i++)
+                {
+                    Buffer.BlockCopy(BitConverter.GetBytes(ptrs[offset + i].ToInt64()), 0, ptrBytes, i * 8, 8);
+                }
+
+                IntPtr pBuf = new IntPtr(_hookPage.ToInt64() + PERK_BUFFER_OFFSET);
+                if (!mem.WriteBytes(pBuf, ptrBytes))
+                {
+                    error = "Не удалось записать буфер указателей в память игры.";
+                    return false;
+                }
+
+                int status;
+                if (!DispatchRequest(mem, reqType, 0, batchCount, out status, out error))
+                {
+                    return false;
+                }
+
+                int batchAdded;
+                if (mem.ReadInt32(new IntPtr(_hookPage.ToInt64() + OFF_Data_AddedCount), out batchAdded))
+                {
+                    totalCount += batchAdded;
+                }
+                offset += batchCount;
+            }
+            return true;
+        }
+
+        public bool UnlockAllSpells(SkyrimMemory mem, out int addedTotal, out int totalChecked, out string message)
+        {
+            addedTotal = 0;
+            totalChecked = 0;
+            List<IntPtr> spells;
+            string err;
+            if (!mem.CollectDataHandlerFormPointers(
+                SkyrimMemory.OFF_DataHandler_SpellsData,
+                SkyrimMemory.OFF_DataHandler_SpellsSize,
+                out spells,
+                out err))
+            {
+                message = err;
+                return false;
+            }
+
+            totalChecked = spells.Count;
+            if (!RunPointerBatches(mem, 6, spells, out addedTotal, out err))
+            {
+                message = err;
+                return false;
+            }
+
+            message = string.Format("Добавлено новых заклинаний и талантов: {0} (проверено: {1}).", addedTotal, totalChecked);
+            return true;
+        }
+
+        public bool UnlockAllShoutsAndWords(SkyrimMemory mem, out int shoutsAdded, out int wordsUnlocked, out string message)
+        {
+            shoutsAdded = 0;
+            wordsUnlocked = 0;
+
+            List<IntPtr> shouts;
+            string err;
+            if (!mem.CollectDataHandlerFormPointers(
+                SkyrimMemory.OFF_DataHandler_ShoutsData,
+                SkyrimMemory.OFF_DataHandler_ShoutsSize,
+                out shouts,
+                out err))
+            {
+                message = err;
+                return false;
+            }
+
+            List<IntPtr> words;
+            if (!mem.CollectDataHandlerFormPointers(
+                SkyrimMemory.OFF_DataHandler_WordsData,
+                SkyrimMemory.OFF_DataHandler_WordsSize,
+                out words,
+                out err))
+            {
+                message = err;
+                return false;
+            }
+
+            if (!RunPointerBatches(mem, 7, shouts, out shoutsAdded, out err))
+            {
+                message = err;
+                return false;
+            }
+
+            if (!RunPointerBatches(mem, 8, words, out wordsUnlocked, out err))
+            {
+                message = err;
+                return false;
+            }
+
+            message = string.Format("Открыто криков: {0} (всего в игре: {1}), изучено и разблокировано слов силы: {2}.", shoutsAdded, shouts.Count, wordsUnlocked);
+            return true;
         }
     }
 }
